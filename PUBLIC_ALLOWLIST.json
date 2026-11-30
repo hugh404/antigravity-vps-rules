@@ -1,0 +1,34 @@
+{
+  "schema_version": "v5.2-rc2-patch3",
+  "description": "Exact approved file allowlist for the public antigravity-rules GitHub repository (zero private topology, zero candidates, zero logs).",
+  "allowed_files": [
+    ".github/workflows/release-gate.yml",
+    "PUBLIC_ALLOWLIST.json",
+    "README.md",
+    "data/public_suffix_list.dat",
+    "manifest/MANIFEST_TRUST_ANCHOR.json",
+    "manifest/ownership_manifest.v5.2-rc2-patch3.json",
+    "rules/ai_custom.yaml",
+    "rules/direct_custom.yaml",
+    "rules/required_ai_rules.txt",
+    "scripts/gate2_harness_config.yaml",
+    "scripts/gate3_mihomo_harness.py",
+    "scripts/lkg_snapshot.py",
+    "scripts/preflight_scan.py",
+    "scripts/validate_rules.py",
+    "tests/test_gate3_mock.py",
+    "tests/test_preflight_and_lkg.py",
+    "tests/test_validate_rules_and_cli.py"
+  ],
+  "pinned_pattern_exemptions": [
+    {
+      "path": "data/public_suffix_list.dat",
+      "sha256": "87d2e11f3602b504fc5dbea9218429a4ce3c0f62aa6ce7a1371024add024baed",
+      "exempt_patterns": [
+        "PRIV_PUNYCODE",
+        "PRIV_UUID"
+      ],
+      "note": "Narrow exemption ONLY for legitimate IDN punycode entries in exact SHA-256 pinned Mozilla PSL; NEVER exempts PRIV_DENYLIST, PRIV_IPV4, PRIV_UUID, or PRIV_CREDENTIAL."
+    }
+  ]
+}

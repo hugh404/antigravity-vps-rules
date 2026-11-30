@@ -1,0 +1,32 @@
+# Gate-2 Isolated Mihomo Config Parse (-t) Harness Configuration
+# Zero real nodes, zero credentials, TUN disabled, DNS disabled, geodata-mode disabled.
+mode: rule
+log-level: warning
+allow-lan: false
+tun:
+  enable: false
+dns:
+  enable: false
+geodata-mode: false
+geo-auto-update: false
+proxies: []
+proxy-groups:
+  - name: AI_TEST
+    type: select
+    proxies:
+      - REJECT
+rule-providers:
+  ai_custom:
+    type: file
+    behavior: classical
+    format: yaml
+    path: ./rules/ai_custom.yaml
+  direct_custom:
+    type: file
+    behavior: classical
+    format: yaml
+    path: ./rules/direct_custom.yaml
+rules:
+  - RULE-SET,ai_custom,AI_TEST
+  - RULE-SET,direct_custom,DIRECT
+  - MATCH,REJECT

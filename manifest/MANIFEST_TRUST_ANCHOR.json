@@ -1,0 +1,7 @@
+{
+  "manifest_version": "v5.2-rc2-patch3",
+  "manifest_file": "ownership_manifest.v5.2-rc2-patch3.json",
+  "manifest_sha256": "b3ea26cbceb0d925b46ff9ad82f8d79782e033c352650bf6c539550efb3a978f",
+  "required_ai_file": "required_ai_rules.txt",
+  "required_ai_sha256": "f325233428e8b47ea5d019f07199f07e86ba144121deebbd3e5292fe5ac3eb76"
+}

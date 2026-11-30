@@ -1,0 +1,2 @@
+# Approved protected AI rules required to remain present in rules/ai_custom.yaml
+DOMAIN,contribution.usercontent.google.com
