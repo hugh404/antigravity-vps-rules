@@ -1,0 +1,139 @@
+name: Release Gate (v5.2-rc2-patch3 Three-Gate CI)
+
+on:
+  pull_request:
+    branches: [release, main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Official MetaCubeX/mihomo v1.19.33 linux-amd64 asset & SHA-256 (to be independently verified before Stage B download)
+  MIHOMO_VERSION: "v1.19.33"
+  MIHOMO_ASSET: "mihomo-linux-amd64-v1.19.33.gz"
+  MIHOMO_AMD64_GZ_SHA256: "132f6f3edf9a65e62f04853aed3358472e0b2b7666daa8419edfa2ddf5bb6323"
+  PYTHON_VERSION: "3.12"
+  PYYAML_VERSION: "6.0.2"
+
+jobs:
+  gate1-static-validate:
+    name: Gate 1 - Strict CLI, Independent Trust Anchor, PSL, Cross-Version & Allowlist Preflight
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v4.2.2 verified commit SHA
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      # actions/setup-python v5.6.0 verified commit SHA
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Pinned PyYAML
+        run: pip install --no-cache-dir "PyYAML==${PYYAML_VERSION}"
+      - name: Run Gate 1 CLI, PSL, Preflight & LKG Self-Tests from Repo Root
+        run: |
+          python3 tests/test_validate_rules_and_cli.py
+          python3 tests/test_preflight_and_lkg.py
+          python3 scripts/preflight_scan.py --root . --allowlist PUBLIC_ALLOWLIST.json --check-git-history
+      - name: Validate Candidate Rules Against Protected Release Baseline & Independent Trust Anchor
+        env:
+          ALLOW_INITIAL_BOOTSTRAP: ${{ vars.ALLOW_INITIAL_BOOTSTRAP || 'false' }}
+          APPROVED_BOOTSTRAP_MANIFEST_SHA256: ${{ vars.APPROVED_BOOTSTRAP_MANIFEST_SHA256 || '' }}
+          APPROVED_BOOTSTRAP_REQUIRED_AI_SHA256: ${{ vars.APPROVED_BOOTSTRAP_REQUIRED_AI_SHA256 || '' }}
+        run: |
+          if git show-ref --verify --quiet refs/remotes/origin/release; then
+            mkdir -p /tmp/prev_release
+            git show origin/release:rules/ai_custom.yaml > /tmp/prev_release/ai_custom.yaml
+            git show origin/release:rules/direct_custom.yaml > /tmp/prev_release/direct_custom.yaml
+            # FIX-02: Always read the trust anchor from the PROTECTED origin/release branch, NEVER from candidate checkout!
+            git show origin/release:manifest/MANIFEST_TRUST_ANCHOR.json > /tmp/prev_release/trusted_anchor.json
+            python3 scripts/validate_rules.py \
+              --ai rules/ai_custom.yaml \
+              --direct rules/direct_custom.yaml \
+              --manifest manifest/ownership_manifest.v5.2-rc2-patch3.json \
+              --trust-anchor /tmp/prev_release/trusted_anchor.json \
+              --required-ai rules/required_ai_rules.txt \
+              --psl data/public_suffix_list.dat \
+              --prev-ai /tmp/prev_release/ai_custom.yaml \
+              --prev-direct /tmp/prev_release/direct_custom.yaml
+          elif [ "${ALLOW_INITIAL_BOOTSTRAP}" = "true" ]; then
+            if [ -z "${APPROVED_BOOTSTRAP_MANIFEST_SHA256}" ] || [ -z "${APPROVED_BOOTSTRAP_REQUIRED_AI_SHA256}" ]; then
+              echo "ERROR: Bootstrap requires externally approved APPROVED_BOOTSTRAP_MANIFEST_SHA256 and APPROVED_BOOTSTRAP_REQUIRED_AI_SHA256."
+              exit 1
+            fi
+            mkdir -p /tmp/bootstrap_anchor
+            printf '{"manifest_sha256":"%s","required_ai_sha256":"%s"}\n' \
+              "${APPROVED_BOOTSTRAP_MANIFEST_SHA256}" \
+              "${APPROVED_BOOTSTRAP_REQUIRED_AI_SHA256}" > /tmp/bootstrap_anchor/trusted_anchor.json
+            python3 scripts/validate_rules.py \
+              --ai rules/ai_custom.yaml \
+              --direct rules/direct_custom.yaml \
+              --manifest manifest/ownership_manifest.v5.2-rc2-patch3.json \
+              --trust-anchor /tmp/bootstrap_anchor/trusted_anchor.json \
+              --required-ai rules/required_ai_rules.txt \
+              --psl data/public_suffix_list.dat \
+              --bootstrap-mode
+          else
+            echo "ERROR: origin/release ref is missing and ALLOW_INITIAL_BOOTSTRAP is not explicitly set to 'true'."
+            exit 1
+          fi
+
+  gate2-mihomo-parse:
+    name: Gate 2 - Pinned Mihomo v1.19.33 Config Parse (-t)
+    runs-on: ubuntu-latest
+    needs: [gate1-static-validate]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Download & Verify Pre-Pinned Official Mihomo SHA-256
+        run: |
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${MIHOMO_ASSET}" -o mihomo.gz
+          echo "${MIHOMO_AMD64_GZ_SHA256}  mihomo.gz" | sha256sum -c -
+          gunzip -f mihomo.gz && chmod +x mihomo
+      - name: Run mihomo -t Config Parse Check (Syntax Only)
+        run: ./mihomo -t -d . -f scripts/gate2_harness_config.yaml
+
+  gate3-isolated-load:
+    name: Gate 3 - Isolated HTTP+File Provider Load, Official /rules hitCount First-Match & 0-Warning
+    runs-on: ubuntu-latest
+    needs: [gate2-mihomo-parse]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Pinned PyYAML
+        run: pip install --no-cache-dir "PyYAML==${PYYAML_VERSION}"
+      - name: Download & Verify Pre-Pinned Official Mihomo SHA-256
+        run: |
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${MIHOMO_ASSET}" -o mihomo.gz
+          echo "${MIHOMO_AMD64_GZ_SHA256}  mihomo.gz" | sha256sum -c -
+          gunzip -f mihomo.gz && chmod +x mihomo
+      - name: Run Gate 3 Mock Failure Self-Tests & Isolated Real Provider Harness
+        run: |
+          python3 tests/test_gate3_mock.py
+          python3 scripts/gate3_mihomo_harness.py \
+            --mihomo ./mihomo \
+            --expected-version "${MIHOMO_VERSION}" \
+            --ai rules/ai_custom.yaml \
+            --direct rules/direct_custom.yaml
+
+  release-gate:
+    name: release-gate
+    runs-on: ubuntu-latest
+    needs: [gate1-static-validate, gate2-mihomo-parse, gate3-isolated-load]
+    if: ${{ always() }}
+    steps:
+      - name: Enforce All Three Gates Succeeded (Fail on Failure, Skip, or Cancel)
+        run: |
+          echo "Gate 1: ${{ needs.gate1-static-validate.result }}"
+          echo "Gate 2: ${{ needs.gate2-mihomo-parse.result }}"
+          echo "Gate 3: ${{ needs.gate3-isolated-load.result }}"
+          if [ "${{ needs.gate1-static-validate.result }}" != "success" ] || \
+             [ "${{ needs.gate2-mihomo-parse.result }}" != "success" ] || \
+             [ "${{ needs.gate3-isolated-load.result }}" != "success" ]; then
+            echo "ERROR: Required gate did not succeed."
+            exit 1
+          fi
+          echo "ALL THREE GATES SUCCEEDED."
