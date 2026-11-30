@@ -20,3 +20,5 @@ python3 scripts/validate_rules.py \
 ```
 
 > **Runtime Boundary**: Real `mihomo v1.19.33` Gate 2/3 execution, GitHub branch protection, and live client runtime validation remain `PENDING_RUNTIME_VALIDATION` until authorized.
+
+<!-- CI smoke test for the protected release trust anchor. -->
