@@ -1,3 +1,4 @@
 # Approved real-domain seed (same-target, zero fabricated domains)
 payload:
   - DOMAIN,dl.steam.clngaa.com
+  - DOMAIN,cdn.winget.microsoft.com
