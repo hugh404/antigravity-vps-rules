@@ -347,6 +347,15 @@ def validate_release_bundle(
     if any("PRIV_" in e for e in errors):
         return errors
 
+    # Normal CLI mode loads normalized previous rules from protected release.
+    # Count-based drop checks alone cannot detect same-count replacements.
+    # Fail closed: routine release PRs must retain every prior DIRECT rule.
+    removed_direct = set(prev_direct_rules or []) - set(direct_rules)
+    if removed_direct:
+        errors.append(
+            f"[direct_custom] ERR_UNAPPROVED_DIRECT_REMOVAL: count={len(removed_direct)}"
+        )
+
     for ai_i, a in enumerate(ai_rules):
         for di_i, d in enumerate(direct_rules):
             if domains_conflict(a, d, reject_potential_overlap=True):

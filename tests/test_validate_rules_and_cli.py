@@ -97,8 +97,14 @@ def _orig_t04():
     e3 = validate_release_bundle(ai_seed, "payload:\n  - DOMAIN,old-ai.example.org\n", manifest, psl=psl, prev_ai_rules=[("DOMAIN", "old-ai.example.org")])
     e4 = validate_release_bundle("payload:\n  - DOMAIN,old-dir.example.org\n", dir_seed, manifest, psl=psl, prev_direct_rules=[("DOMAIN", "old-dir.example.org")])
     e5 = validate_release_bundle("payload:\n  - DOMAIN-SUFFIX,shared.example.org\n", "payload:\n  - DOMAIN,sub.shared.example.org\n", manifest, psl=psl)
-    for errs in (e1, e2, e3, e4, e5):
-        assert errs, "Expected conflict error"
+    for errs, expected_code in (
+        (e1, "[protected-route] ERR_CONFLICT"),
+        (e2, "[protected-store] ERR_CONFLICT"),
+        (e3, "[cross-version-ai-to-direct] ERR_DOWNGRADE"),
+        (e4, "[cross-version-direct-to-ai] ERR_HIJACK"),
+        (e5, "[cross-set] ERR_CONFLICT"),
+    ):
+        assert any(expected_code in e for e in errs), f"Expected {expected_code} in {errs}"
     return "all 5 conflict classes rejected"
 run_case("ORIG-PY-16", "original_replay", "R11-T04 protected routes & bidirectional cross-version conflicts", _orig_t04)
 
@@ -331,6 +337,105 @@ def _r15_fix02_independent_anchor():
 
     return "all 6 independent trust-anchor counterexamples (including Git release vs dual-tampered PR) rejected non-zero"
 run_case("R15-FIX02-INDEPENDENT-ANCHOR", "r15_fix02", "FIX-02: mandatory trust anchor, dual-digest enforcement & protected release Git fixture", _r15_fix02_independent_anchor)
+
+
+# === DIRECT RETENTION: NORMALIZED PREVIOUS RELEASE SET (2026-12-03) ===
+def _retention_previous():
+    return [
+        ("DOMAIN", "dl.steam.clngaa.com"),
+        ("DOMAIN", "cdn.winget.microsoft.com"),
+        ("DOMAIN", "retention-a.example.org"),
+        ("DOMAIN", "retention-b.example.org"),
+    ]
+
+
+def _retention_yaml(rules):
+    return "payload:\n" + "".join(f"  - {kind},{value}\n" for kind, value in rules)
+
+
+def _retention_errors(previous, candidate):
+    return validate_release_bundle(
+        ai_seed, _retention_yaml(candidate), manifest, psl=psl,
+        prev_direct_rules=previous,
+    )
+
+
+def _retention_assert_rejected(errs, removed_count=1):
+    expected = f"[direct_custom] ERR_UNAPPROVED_DIRECT_REMOVAL: count={removed_count}"
+    assert expected in errs, errs
+    assert all(value not in e for _, value in _retention_previous() for e in errs), errs
+
+
+def _retention_add_and_normalize():
+    prev = _retention_previous()
+    assert_empty(_retention_errors(prev, prev))
+    assert_empty(_retention_errors(prev, prev + [("DOMAIN", "retention-new.example.org")]))
+    reordered = [(kind.lower(), value.upper()) for kind, value in reversed(prev)]
+    assert_empty(_retention_errors(prev, reordered))
+    return "unchanged, pure addition, normalized case and reordering accepted"
+run_case("DIRECT-RETENTION-ADD", "direct_retention", "Retain all prior rules and permit additions", _retention_add_and_normalize)
+
+
+def _retention_subthreshold():
+    prev = _retention_previous()
+    errs = _retention_errors(prev, prev[:1] + prev[2:])
+    _retention_assert_rejected(errs)
+    assert not any("ERR_ANOMALOUS_DROP" in e for e in errs), errs
+    return "one of four removed (25% drop) rejected independently of quantity guard"
+run_case("DIRECT-RETENTION-DROP", "direct_retention", "Reject sub-threshold deletion", _retention_subthreshold)
+
+
+def _retention_equal_count():
+    prev = _retention_previous()
+    candidate = prev[:1] + prev[2:] + [("DOMAIN", "retention-new.example.org")]
+    errs = _retention_errors(prev, candidate)
+    _retention_assert_rejected(errs)
+    assert not any("ERR_ANOMALOUS_DROP" in e for e in errs), errs
+    candidate[3] = ("DOMAIN-SUFFIX", prev[1][1])
+    _retention_assert_rejected(_retention_errors(prev, candidate))
+    return "same-count replacement and exact-to-suffix substitution rejected"
+run_case("DIRECT-RETENTION-SWAP", "direct_retention", "Reject equal-count replacement or rule-type change", _retention_equal_count)
+
+
+def _retention_existing_drop_guard():
+    prev = _retention_previous()[:2]
+    errs = _retention_errors(prev, prev[:1])
+    _retention_assert_rejected(errs)
+    assert any("ERR_ANOMALOUS_DROP" in e for e in errs), errs
+    return "both the existing quantity guard and exact retention guard reject 50% drop"
+run_case("DIRECT-RETENTION-COEXIST", "direct_retention", "Preserve existing quantity guard", _retention_existing_drop_guard)
+
+
+def _retention_cli():
+    prev = _retention_previous()
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        prev_dir = tdp / "prev_direct.yaml"
+        candidate = tdp / "candidate_direct.yaml"
+        prev_dir.write_text(_retention_yaml(prev), encoding="utf-8")
+        cmd = [
+            sys.executable, str(CLI_SCRIPT),
+            "--ai", str(AI_SEED_PATH), "--direct", str(candidate),
+            "--manifest", str(MANIFEST_PATH), "--trust-anchor", str(ANCHOR_PATH),
+            "--required-ai", str(REQ_AI_PATH), "--psl", str(PSL_PATH),
+            "--prev-ai", str(AI_SEED_PATH), "--prev-direct", str(prev_dir),
+        ]
+        for rules in (prev, prev + [("DOMAIN", "retention-new.example.org")]):
+            candidate.write_text(_retention_yaml(rules), encoding="utf-8")
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            assert proc.returncode == 0, (proc.returncode, proc.stderr)
+        for rules in (
+            prev[:1] + prev[2:],
+            prev[:1] + prev[2:] + [("DOMAIN", "retention-new.example.org")],
+        ):
+            candidate.write_text(_retention_yaml(rules), encoding="utf-8")
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            assert proc.returncode == 1, (proc.returncode, proc.stderr)
+            _retention_assert_rejected(proc.stderr.splitlines())
+            assert "ERR_ANOMALOUS_DROP" not in proc.stderr, proc.stderr
+            assert all(value not in proc.stdout for _, value in prev), proc.stdout
+    return "normal CLI accepts retention/addition; sub-threshold deletion and replacement exit 1 with zero domain echo"
+run_case("DIRECT-RETENTION-CLI", "direct_retention", "Exercise real normal-mode CLI with previous release files", _retention_cli)
 
 
 log_dir = os.environ.get("RC2_LOG_DIR")
